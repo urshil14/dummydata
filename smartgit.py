@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import os
 import platform
+import re
 import subprocess
 import sys
 
@@ -154,7 +155,6 @@ def generate_commit_message() -> str:
 
     print("--- Reading Staged Files ---")
     try:
-        # Get list of staged files and their status
         result_status = subprocess.run(
             ["git", "diff", "--cached", "--name-status"],
             capture_output=True,
@@ -170,7 +170,6 @@ def generate_commit_message() -> str:
         print("No staged changes detected. Ensure you have modified tracked or untracked files.")
         return ""
 
-    # Get one line summary of modifications (e.g. 1 file changed, 10 insertions(+))
     try:
         result_stat = subprocess.run(
             ["git", "diff", "--cached", "--shortstat"],
@@ -185,7 +184,6 @@ def generate_commit_message() -> str:
     print("\nStaged Changes:")
     print("=" * 60)
     for line in staged_files.splitlines():
-        # Clean formatting for printing
         print(f"  {line}")
     print(f"\nSummary: {summary_info}")
     print("=" * 60)
@@ -203,7 +201,6 @@ def generate_commit_message() -> str:
             while not msg:
                 msg = input("Commit message cannot be empty. Enter commit message: ").strip()
     else:
-        # Get full diff text silently in the background for Gemini
         try:
             result_diff = subprocess.run(["git", "diff", "--cached"], capture_output=True, text=True, check=True)
             diff_text = result_diff.stdout
@@ -253,18 +250,53 @@ def generate_commit_message() -> str:
     
     return msg
 
+def validate_github_url(url: str) -> bool:
+    """
+    Validates if the provided string is a valid GitHub repository URL.
+    Supports both HTTPS and SSH Git formats.
+    """
+    url = url.strip()
+    https_pattern = r"^https://github\.com/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?$"
+    ssh_pattern = r"^git@github\.com:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:\.git)?$"
+    return bool(re.match(https_pattern, url) or re.match(ssh_pattern, url))
+
+def has_local_commits() -> bool:
+    """
+    Checks if there are any commits in the current Git repository.
+    """
+    try:
+        # Check if HEAD refers to a valid commit
+        result = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], capture_output=True)
+        return result.returncode == 0
+    except (subprocess.SubprocessError, FileNotFoundError):
+        return False
+
 def setup_remote_and_push(remote_url: str = None) -> bool:
     """
     Automates linking a remote GitHub repository and pushing the local commits.
+    Validates the repository URL and ensures commits exist before pushing.
     """
+    # 1. Verify if local commits exist first to prevent refspec match crashes
+    if not has_local_commits():
+        print("\n[Push Error] No local commits found in this repository.", file=sys.stderr)
+        print("Please commit your changes before attempting to push to GitHub.", file=sys.stderr)
+        return False
+
+    # 2. Ask and validate URL in a loop
     if not remote_url:
         print("\n--- GitHub Upload Automation ---")
-        remote_url = input("Enter your GitHub repository URL (e.g. https://github.com/username/repo.git): ").strip()
-        if not remote_url:
-            print("No URL provided. Skipping GitHub upload.")
-            return False
+        while True:
+            remote_url = input("Enter your GitHub repository URL (e.g. https://github.com/username/repo.git): ").strip()
+            if not remote_url:
+                print("No URL provided. Skipping GitHub upload.")
+                return False
+            
+            if validate_github_url(remote_url):
+                break
+            else:
+                print("Error: Invalid GitHub URL format. Example: https://github.com/username/repo.git")
 
-    # Check if a remote named 'origin' already exists
+    # 3. Configure remote
     try:
         remotes_check = subprocess.run(["git", "remote"], capture_output=True, text=True, check=True)
         has_origin = "origin" in remotes_check.stdout.split()
