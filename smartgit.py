@@ -198,6 +198,41 @@ def generate_commit_message() -> str:
         print(f"Failed to call Gemini API: {e}", file=sys.stderr)
         return ""
 
+def setup_remote_and_push(remote_url: str = None) -> bool:
+    """
+    Automates linking a remote GitHub repository and pushing the local commits.
+    """
+    if not remote_url:
+        print("\n--- GitHub Upload Automation ---")
+        remote_url = input("Enter your GitHub repository URL (e.g. https://github.com/username/repo.git): ").strip()
+        if not remote_url:
+            print("No URL provided. Skipping GitHub upload.")
+            return False
+
+    # Check if a remote named 'origin' already exists
+    try:
+        remotes_check = subprocess.run(["git", "remote"], capture_output=True, text=True, check=True)
+        has_origin = "origin" in remotes_check.stdout.split()
+    except subprocess.SubprocessError:
+        has_origin = False
+
+    try:
+        if has_origin:
+            print(f"Updating existing 'origin' remote URL to: {remote_url}")
+            subprocess.run(["git", "remote", "set-url", "origin", remote_url], check=True)
+        else:
+            print(f"Adding new remote 'origin': {remote_url}")
+            subprocess.run(["git", "remote", "add", "origin", remote_url], check=True)
+
+        print("Pushing committed changes to GitHub (main branch)...")
+        # Run git push
+        subprocess.run(["git", "push", "-u", "origin", "main"], check=True)
+        print("\nSuccessfully uploaded to GitHub!")
+        return True
+    except subprocess.CalledProcessError as e:
+        print(f"\nFailed to push to GitHub: {e}", file=sys.stderr)
+        return False
+
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--test-ai":
         # Run test mode for the AI Code Tracker
@@ -207,15 +242,25 @@ def main():
             print(f"\nGenerated Commit Message:\n>>> {msg}")
         sys.exit(0)
 
+    if len(sys.argv) > 1 and sys.argv[1] == "--push":
+        # Run push automation mode
+        setup_remote_and_push()
+        sys.exit(0)
+
     current_os = detect_os()
     print(f"Host OS: {current_os}")
     
     # Run the setup checks
     run_setup_checks()
     
-    input("Press Enter to clear the screen...")
-    clear_screen()
-    print("Screen cleared successfully!")
+    # Prompt user to automatically link/push to GitHub
+    push_choice = input("Would you like to configure GitHub remote and push your code now? (y/n): ").strip().lower()
+    if push_choice in ('y', 'yes'):
+        setup_remote_and_push()
+    else:
+        input("\nPress Enter to clear the screen...")
+        clear_screen()
+        print("Screen cleared successfully!")
 
 if __name__ == "__main__":
     main()
