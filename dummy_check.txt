@@ -1,0 +1,4 @@
+This is a dummy file created to verify that the SmartGit tool can stage changes and that we can upload them to the GitHub repository.
+Timestamp: 2026-07-08
+Author: Urshil
+Status: Verification In Progress
