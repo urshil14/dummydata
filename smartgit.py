@@ -143,6 +143,7 @@ def generate_commit_message() -> str:
     """
     Stages changes using 'git add .', captures the cached diff,
     and calls Gemini to generate a sharp, 1-sentence commit message.
+    Offers to automatically commit the staged files.
     """
     print("\n--- Staging Changes (git add .) ---")
     try:
@@ -163,40 +164,84 @@ def generate_commit_message() -> str:
         print("No staged changes detected. Ensure you have modified tracked or untracked files.")
         return ""
 
-    print("\n[Diff Reader] Read the following diff output:")
+    # Print a clean, formatted list of staged changes
+    try:
+        status_result = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=True)
+        # Filters to find staged files (typically start with A, M, D, R, etc., in the first column)
+        staged_files = [line.strip() for line in status_result.stdout.splitlines() if line and not line.startswith(' ')]
+        if staged_files:
+            print("\nStaged Changes:")
+            for item in staged_files:
+                print(f"  {item}")
+    except subprocess.SubprocessError:
+        pass
+
+    # Print a truncated preview of the diff to avoid terminal flooding
+    diff_lines = diff_text.splitlines()
+    max_preview_lines = 20
+    
+    print("\nDiff Preview:")
     print("=" * 60)
-    print(diff_text)
+    if len(diff_lines) <= max_preview_lines:
+        print(diff_text)
+    else:
+        print("\n".join(diff_lines[:max_preview_lines]))
+        print(f"\n... [{len(diff_lines) - max_preview_lines} more lines of diff truncated to avoid flooding terminal] ...")
     print("=" * 60)
 
     # Check for GEMINI_API_KEY env variable
     api_key = os.environ.get("GEMINI_API_KEY")
+    msg = ""
+    
     if not api_key:
         print("\n[AI Info] GEMINI_API_KEY environment variable is missing.")
-        print("[AI Info] Skipping Gemini API call. Set GEMINI_API_KEY to enable AI commit messages.")
-        return ""
+        print("[AI Info] Skipping Gemini API call.")
+        manual_choice = input("Would you like to write a commit message manually? (y/n): ").strip().lower()
+        if manual_choice in ('y', 'yes'):
+            msg = input("Enter commit message: ").strip()
+            while not msg:
+                msg = input("Commit message cannot be empty. Enter commit message: ").strip()
+    else:
+        print("\nGenerating commit message with gemini-2.5-flash...")
+        try:
+            from google import genai
+            client = genai.Client()
+            
+            prompt = (
+                "You are an expert software development assistant. Review the following git diff and "
+                "generate a sharp, concise, 1-sentence Git commit message describing the changes. "
+                "Do not include any formatting (such as markdown code blocks), prefix (like 'commit:'), "
+                "or conversational filler. Output only the commit message itself.\n\n"
+                f"{diff_text}"
+            )
+            
+            response = client.models.generate_content(
+                model='gemini-2.5-flash',
+                contents=prompt,
+            )
+            msg = response.text.strip()
+            print(f"\nGenerated AI Commit Message:\n>>> {msg}")
+        except Exception as e:
+            print(f"Failed to call Gemini API: {e}", file=sys.stderr)
+            manual_choice = input("Would you like to write a commit message manually? (y/n): ").strip().lower()
+            if manual_choice in ('y', 'yes'):
+                msg = input("Enter commit message: ").strip()
+                while not msg:
+                    msg = input("Commit message cannot be empty. Enter commit message: ").strip()
 
-    print("\nGenerating commit message with gemini-2.5-flash...")
-    try:
-        from google import genai
-        # Initialize client (uses GEMINI_API_KEY from environment)
-        client = genai.Client()
-        
-        prompt = (
-            "You are an expert software development assistant. Review the following git diff and "
-            "generate a sharp, concise, 1-sentence Git commit message describing the changes. "
-            "Do not include any formatting (such as markdown code blocks), prefix (like 'commit:'), "
-            "or conversational filler. Output only the commit message itself.\n\n"
-            f"{diff_text}"
-        )
-        
-        response = client.models.generate_content(
-            model='gemini-2.5-flash',
-            contents=prompt,
-        )
-        return response.text.strip()
-    except Exception as e:
-        print(f"Failed to call Gemini API: {e}", file=sys.stderr)
-        return ""
+    if msg:
+        commit_choice = input("\nWould you like to commit these changes now? (y/n): ").strip().lower()
+        if commit_choice in ('y', 'yes'):
+            try:
+                subprocess.run(["git", "commit", "-m", msg], check=True)
+                print("Successfully committed changes!")
+                return msg
+            except subprocess.SubprocessError as e:
+                print(f"Failed to commit changes: {e}", file=sys.stderr)
+        else:
+            print("Commit cancelled.")
+    
+    return msg
 
 def setup_remote_and_push(remote_url: str = None) -> bool:
     """
@@ -225,7 +270,6 @@ def setup_remote_and_push(remote_url: str = None) -> bool:
             subprocess.run(["git", "remote", "add", "origin", remote_url], check=True)
 
         print("Pushing committed changes to GitHub (main branch)...")
-        # Run git push
         subprocess.run(["git", "push", "-u", "origin", "main"], check=True)
         print("\nSuccessfully uploaded to GitHub!")
         return True
@@ -237,9 +281,7 @@ def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--test-ai":
         # Run test mode for the AI Code Tracker
         print("Running AI Code Tracker Demo...")
-        msg = generate_commit_message()
-        if msg:
-            print(f"\nGenerated Commit Message:\n>>> {msg}")
+        generate_commit_message()
         sys.exit(0)
 
     if len(sys.argv) > 1 and sys.argv[1] == "--push":
@@ -253,8 +295,12 @@ def main():
     # Run the setup checks
     run_setup_checks()
     
+    # Run AI Staging/Committing
+    print("\n--- Running AI Code Tracker ---")
+    generate_commit_message()
+    
     # Prompt user to automatically link/push to GitHub
-    push_choice = input("Would you like to configure GitHub remote and push your code now? (y/n): ").strip().lower()
+    push_choice = input("\nWould you like to configure GitHub remote and push your code now? (y/n): ").strip().lower()
     if push_choice in ('y', 'yes'):
         setup_remote_and_push()
     else:
