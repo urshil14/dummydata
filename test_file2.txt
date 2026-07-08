@@ -1,0 +1,2 @@
+Dummy file 2 contents for checking atomic git commits.
+Adding second set of features.
