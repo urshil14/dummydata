@@ -152,41 +152,42 @@ def generate_commit_message() -> str:
         print(f"Error staging files: {e}", file=sys.stderr)
         return ""
 
-    print("--- Capturing Cached Diff (git diff --cached) ---")
+    print("--- Reading Staged Files ---")
     try:
-        result = subprocess.run(["git", "diff", "--cached"], capture_output=True, text=True, check=True)
-        diff_text = result.stdout
+        # Get list of staged files and their status
+        result_status = subprocess.run(
+            ["git", "diff", "--cached", "--name-status"],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        staged_files = result_status.stdout.strip()
     except subprocess.SubprocessError as e:
-        print(f"Error reading diff: {e}", file=sys.stderr)
+        print(f"Error reading staged files: {e}", file=sys.stderr)
         return ""
 
-    if not diff_text.strip():
+    if not staged_files:
         print("No staged changes detected. Ensure you have modified tracked or untracked files.")
         return ""
 
-    # Print a clean, formatted list of staged changes
+    # Get one line summary of modifications (e.g. 1 file changed, 10 insertions(+))
     try:
-        status_result = subprocess.run(["git", "status", "--porcelain"], capture_output=True, text=True, check=True)
-        # Filters to find staged files (typically start with A, M, D, R, etc., in the first column)
-        staged_files = [line.strip() for line in status_result.stdout.splitlines() if line and not line.startswith(' ')]
-        if staged_files:
-            print("\nStaged Changes:")
-            for item in staged_files:
-                print(f"  {item}")
+        result_stat = subprocess.run(
+            ["git", "diff", "--cached", "--shortstat"],
+            capture_output=True,
+            text=True,
+            check=True
+        )
+        summary_info = result_stat.stdout.strip()
     except subprocess.SubprocessError:
-        pass
+        summary_info = "Unable to retrieve change summary statistics."
 
-    # Print a truncated preview of the diff to avoid terminal flooding
-    diff_lines = diff_text.splitlines()
-    max_preview_lines = 20
-    
-    print("\nDiff Preview:")
+    print("\nStaged Changes:")
     print("=" * 60)
-    if len(diff_lines) <= max_preview_lines:
-        print(diff_text)
-    else:
-        print("\n".join(diff_lines[:max_preview_lines]))
-        print(f"\n... [{len(diff_lines) - max_preview_lines} more lines of diff truncated to avoid flooding terminal] ...")
+    for line in staged_files.splitlines():
+        # Clean formatting for printing
+        print(f"  {line}")
+    print(f"\nSummary: {summary_info}")
     print("=" * 60)
 
     # Check for GEMINI_API_KEY env variable
@@ -202,32 +203,41 @@ def generate_commit_message() -> str:
             while not msg:
                 msg = input("Commit message cannot be empty. Enter commit message: ").strip()
     else:
-        print("\nGenerating commit message with gemini-2.5-flash...")
+        # Get full diff text silently in the background for Gemini
         try:
-            from google import genai
-            client = genai.Client()
-            
-            prompt = (
-                "You are an expert software development assistant. Review the following git diff and "
-                "generate a sharp, concise, 1-sentence Git commit message describing the changes. "
-                "Do not include any formatting (such as markdown code blocks), prefix (like 'commit:'), "
-                "or conversational filler. Output only the commit message itself.\n\n"
-                f"{diff_text}"
-            )
-            
-            response = client.models.generate_content(
-                model='gemini-2.5-flash',
-                contents=prompt,
-            )
-            msg = response.text.strip()
-            print(f"\nGenerated AI Commit Message:\n>>> {msg}")
-        except Exception as e:
-            print(f"Failed to call Gemini API: {e}", file=sys.stderr)
-            manual_choice = input("Would you like to write a commit message manually? (y/n): ").strip().lower()
-            if manual_choice in ('y', 'yes'):
-                msg = input("Enter commit message: ").strip()
-                while not msg:
-                    msg = input("Commit message cannot be empty. Enter commit message: ").strip()
+            result_diff = subprocess.run(["git", "diff", "--cached"], capture_output=True, text=True, check=True)
+            diff_text = result_diff.stdout
+        except subprocess.SubprocessError as e:
+            print(f"Error generating background diff: {e}", file=sys.stderr)
+            diff_text = ""
+
+        if diff_text:
+            print("\nGenerating commit message with gemini-2.5-flash...")
+            try:
+                from google import genai
+                client = genai.Client()
+                
+                prompt = (
+                    "You are an expert software development assistant. Review the following git diff and "
+                    "generate a sharp, concise, 1-sentence Git commit message describing the changes. "
+                    "Do not include any formatting (such as markdown code blocks), prefix (like 'commit:'), "
+                    "or conversational filler. Output only the commit message itself.\n\n"
+                    f"{diff_text}"
+                )
+                
+                response = client.models.generate_content(
+                    model='gemini-2.5-flash',
+                    contents=prompt,
+                )
+                msg = response.text.strip()
+                print(f"\nGenerated AI Commit Message:\n>>> {msg}")
+            except Exception as e:
+                print(f"Failed to call Gemini API: {e}", file=sys.stderr)
+                manual_choice = input("Would you like to write a commit message manually? (y/n): ").strip().lower()
+                if manual_choice in ('y', 'yes'):
+                    msg = input("Enter commit message: ").strip()
+                    while not msg:
+                        msg = input("Commit message cannot be empty. Enter commit message: ").strip()
 
     if msg:
         commit_choice = input("\nWould you like to commit these changes now? (y/n): ").strip().lower()
@@ -279,13 +289,11 @@ def setup_remote_and_push(remote_url: str = None) -> bool:
 
 def main():
     if len(sys.argv) > 1 and sys.argv[1] == "--test-ai":
-        # Run test mode for the AI Code Tracker
         print("Running AI Code Tracker Demo...")
         generate_commit_message()
         sys.exit(0)
 
     if len(sys.argv) > 1 and sys.argv[1] == "--push":
-        # Run push automation mode
         setup_remote_and_push()
         sys.exit(0)
 

@@ -2,3 +2,4 @@ This is the initial version of the test file.
 Line 2: Modified placeholder text with brand new feature details.
 Line 3: End of file.
 Line 4: Added a completely new line to test Git diff staging functionality.
+Line 5: Added for testing auto staging and committing.
